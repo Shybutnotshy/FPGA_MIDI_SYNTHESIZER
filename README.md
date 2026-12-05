@@ -9,7 +9,9 @@
 板载 USB-UART：演奏模式 31250 8N1，文件模式 115200 8N1
 
 .mid 文件规范：https://docs.lchzh.net/learning/midi/smf1.1-cn#bm2-2
+
 写模式默认：4/4 拍、120 BPM、division = 500（1 tick = 1 ms，16 分音符 = 125 ticks）
+
 合成：16 声部 pulse 25% / tri / saw + AR 包络，fs = 48.828 kHz
 
 已例化：Clk_gen 时基 / Debounce 按键消抖 / Mode_sel 模式判读 / Seg7_scan 数码管扫描
