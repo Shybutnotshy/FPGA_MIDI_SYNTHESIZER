@@ -1,0 +1,2 @@
+# FPGA_MIDI_SYNTHESISER
+使用FPGA开发板及pyseria串口通信实现的MIDI转8bit风WAV合成器
