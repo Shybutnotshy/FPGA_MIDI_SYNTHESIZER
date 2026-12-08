@@ -9,6 +9,7 @@
 板载 USB-UART：演奏模式 31250 8N1，文件模式 115200 8N1
 
 .mid 文件规范：https://docs.lchzh.net/learning/midi/smf1.1-cn#bm2-2
+合成器逻辑：https://github.com/cosyfluf/8BIT-studio
 
 写模式默认：4/4 拍、120 BPM、division = 500（1 tick = 1 ms，16 分音符 = 125 ticks）
 
