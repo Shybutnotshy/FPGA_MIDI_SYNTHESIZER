@@ -3,6 +3,7 @@
 #
 # Re: 26.12.02  补充 USB-UART 约束
 # Re: 26.12.03  补 CFGBVS 与 CONFIG_VOLTAGE，消掉实现阶段的 DRC 23-20
+# Re: 26.12.08  补板载单声道音频 A11（AUD_PWM，开漏）
 
 ## 配置存储体电压（Nexys4 DDR bank 0 为 3.3 V），不写会在 write_bitstream 时报 DRC 23-20
 set_property CFGBVS VCCO [current_design]
@@ -68,6 +69,10 @@ set_property -dict { PACKAGE_PIN U13   IOSTANDARD LVCMOS33 } [get_ports {O_An[7]
 ## 板载 USB-UART（FT2232HQ 通道 B）：C4 收、D4 发
 set_property -dict { PACKAGE_PIN C4    IOSTANDARD LVCMOS33 } [get_ports I_UartRx]
 set_property -dict { PACKAGE_PIN D4    IOSTANDARD LVCMOS33 } [get_ports O_UartTx]
+
+## 板载单声道音频：A11 = AUD_PWM，经 4 阶低通到 J8（MONO AUDIO OUTPUT）
+## 开漏驱动（逻辑 1 = 高阻），板上已有上拉到模拟 3.3 V，内部上下拉都不加
+set_property -dict { PACKAGE_PIN A11   IOSTANDARD LVCMOS33 } [get_ports O_AudPwm]
 
 ## 数码管扫描时钟：由 Divider 从 100 MHz 分频得到，1 kHz（100000 分频）
 ## 只驱动扫描逻辑，扫描域与主时钟域异步，跨域数据在 Seg7_scan 里打两拍

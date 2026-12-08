@@ -9,6 +9,9 @@
 // Re: 26.12.03 音高占位用例改在模式 2 下做（模式 0/1 的第 4、5 位显示 UART 字节）
 // Re: 26.12.03 加 UART 回环用例：模式 0（115200）与模式 1（31250）各灌字节、收回同一字节、
 //             数码管第 4/5 位显示十六进制、LED14/15 各翻转一次；再加 8 字节背靠背突发。
+// Re: 26.12.08 加合成引擎与 PWM 用例：静音时 A11 占空比 50%、按住 BTNC 后占空比随波形摆动、
+//             松开后回到 50%；包络步长参数化成 60000，起落各两个样本就到端点。
+// Re: 26.12.08 合成引擎加输出增益 x3，按住 BTNC 的占空比从 487/586 变成 437/736。
 
 module MIDI_top_tb;
 
@@ -26,6 +29,7 @@ module MIDI_top_tb;
     wire [7:0]  O_An;
     wire [6:0]  O_Seg;
     wire        O_Dp;
+    wire        O_AudPwm;
 
     integer CheckCnt;
     integer FailCnt;
@@ -44,7 +48,9 @@ module MIDI_top_tb;
 
     MIDI_top #(
         .C_DB_CNT   (20'd200),
-        .C_SCAN_DIV (32'd100)
+        .C_SCAN_DIV (32'd100),
+        .C_ATK_STEP (16'd60000),      // 起音 2 个样本到满幅，免得仿真跑 5 ms
+        .C_REL_STEP (16'd60000)       // 释音 2 个样本到零
     ) u_dut (
         .I_Clk     (I_Clk),
         .I_Rst_n   (I_Rst_n),
@@ -59,7 +65,8 @@ module MIDI_top_tb;
         .O_Led     (O_Led),
         .O_An      (O_An),
         .O_Seg     (O_Seg),
-        .O_Dp      (O_Dp)
+        .O_Dp      (O_Dp),
+        .O_AudPwm  (O_AudPwm)
     );
 
     function [6:0] seg_of;
@@ -181,6 +188,37 @@ module MIDI_top_tb;
     endtask
 
     integer bi;
+
+    integer PwmMin;
+    integer PwmMax;
+    integer PwmOther;
+    integer pi;
+    integer pk;
+    integer pcnt;
+    integer PwmArr [0:15];
+
+    // 测 n 个 PWM 周期里高阻的拍数（一个周期 1024 拍，占空比按高阻占比算）
+    task measure_pwm;
+        input integer n;
+        begin
+            PwmMin   = 4096;
+            PwmMax   = -1;
+            PwmOther = 0;
+            for (pk = 0; pk < n; pk = pk + 1) begin
+                // 开漏输出：高阻(z) 才是逻辑 1，占空比按高阻占比算；先等一次电平变化对齐
+                @(O_AudPwm);
+                pcnt = 0;
+                for (pi = 0; pi < 1024; pi = pi + 1) begin
+                    @(posedge I_Clk);
+                    if (O_AudPwm === 1'bz) pcnt = pcnt + 1;
+                end
+                PwmArr[pk] = pcnt;
+                if (pcnt < PwmMin) PwmMin = pcnt;
+                if (pcnt > PwmMax) PwmMax = pcnt;
+                if (pcnt != 512) PwmOther = PwmOther + 1;
+            end
+        end
+    endtask
 
     task wait_echo;
         input integer n;
@@ -453,6 +491,60 @@ module MIDI_top_tb;
         wait_echo(1);
         check_echo(0, 8'h77);
         CapEn = 0;
+
+        // ---------------- 合成引擎与 PWM（T004） ----------------
+        // 静音：PWM 占空比 50%（高阻 512/1024 拍），不是 0%
+        $display("MIDI_top: idle pwm is 50%% high-Z (mid scale silence)");
+        measure_pwm(4);
+        CheckCnt = CheckCnt + 1;
+        if ((PwmMin != 512) || (PwmMax != 512)) begin
+            FailCnt = FailCnt + 1;
+            $display("   FAIL: idle pwm = %0d..%0d, expect 512", PwmMin, PwmMax);
+        end
+
+        // 按住 BTNC：ch0 的 25% 脉冲，力度 100、满包络时混音样本 +4799 / -1600，
+        // 乘输出增益 x3 得 +14397 / -4800；占空比 = 512 + 样本[15:6]，即 736 / 437
+        $display("MIDI_top: holding BTNC sweeps the pwm between 437 and 736");
+        I_SwMode = 3'b010;
+        settle;
+        I_BtnC = 1'b1;
+        repeat (20000) @(posedge I_Clk);
+        measure_pwm(4);
+        for (pk = 0; pk < 4; pk = pk + 1) begin
+            CheckCnt = CheckCnt + 1;
+            if (!(((PwmArr[pk] >= 434) && (PwmArr[pk] <= 440)) ||
+                  ((PwmArr[pk] >= 733) && (PwmArr[pk] <= 739)))) begin
+                FailCnt = FailCnt + 1;
+                $display("   FAIL: pwm period %0d = %0d, expect 437 or 736", pk, PwmArr[pk]);
+            end
+        end
+        CheckCnt = CheckCnt + 1;
+        if (PwmOther == 0) begin
+            FailCnt = FailCnt + 1;
+            $display("   FAIL: pwm never left the mid point, the synth is silent");
+        end
+
+        // 松开：包络两个样本到零，PWM 回到 50%
+        $display("MIDI_top: releasing BTNC returns the pwm to 50%%");
+        I_BtnC = 1'b0;
+        repeat (20000) @(posedge I_Clk);
+        measure_pwm(4);
+        CheckCnt = CheckCnt + 1;
+        if ((PwmMin != 512) || (PwmMax != 512)) begin
+            FailCnt = FailCnt + 1;
+            $display("   FAIL: pwm after release = %0d..%0d, expect 512", PwmMin, PwmMax);
+        end
+
+        $display("MIDI_top: audio pwm is only ever 0 or high-Z");
+        CheckCnt = CheckCnt + 1;
+        for (pi = 0; pi < 2048; pi = pi + 1) begin
+            @(posedge I_Clk);
+            if ((O_AudPwm !== 1'b0) && (O_AudPwm !== 1'bz)) begin
+                FailCnt = FailCnt + 1;
+                $display("   FAIL: audio pwm = %b", O_AudPwm);
+                pi = 4096;
+            end
+        end
 
         $display("MIDI_top: no X on outputs at the end");
         CheckCnt = CheckCnt + 1;
