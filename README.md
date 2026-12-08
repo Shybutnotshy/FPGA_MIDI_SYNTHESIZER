@@ -8,20 +8,18 @@
 3. 回放读取：PC 端脚本把 .mid 经同一路 UART 送入 FPGA，解析后发声
 板载 USB-UART：演奏模式 31250 8N1，文件模式 115200 8N1
 
-.mid 文件规范：https://docs.lchzh.net/learning/midi/smf1.1-cn#bm2-2
-合成器逻辑：https://github.com/cosyfluf/8BIT-studio
+- .mid 文件规范：https://docs.lchzh.net/learning/midi/smf1.1-cn#bm2-2
+- 合成器逻辑：https://github.com/cosyfluf/8BIT-studio
 
 写模式默认：4/4 拍、120 BPM、division = 500（1 tick = 1 ms，16 分音符 = 125 ticks）
 
 合成：16 声部 pulse 25% / tri / saw + AR 包络，fs = 48.828 kHz
 
-已例化：Clk_gen 时基 / Debounce 按键消抖 / Mode_sel 模式判读 / Seg7_scan 数码管扫描
-
-UART 字节通道（Baud_gen + Uart_tx + Uart_rx + Fifo_8_16）：模式 1 走 31250，其余走 115200
-
-文件模式通路（File_ram + Smf_loader + Smf_prescan + Event_ram）
-
-16 声部合成引擎（Voice_alloc + Synth_engine + Wave_gen + Env_ar + Pwm_dac）
+已例化：
+- Clk_gen 时基 / Debounce 按键消抖 / Mode_sel 模式判读 / Seg7_scan 数码管扫描
+- UART 字节通道（Baud_gen + Uart_tx + Uart_rx + Fifo_8_16）：模式 1 走 31250，其余走 115200
+- 文件模式通路（File_ram + Smf_loader + Smf_prescan + Event_ram）
+- 16 声部合成引擎（Voice_alloc + Synth_engine + Wave_gen + Env_ar + Pwm_dac）
 
 待加入：I2S 与 I2C、PS/2 接收、录制与主控 FSM
 
