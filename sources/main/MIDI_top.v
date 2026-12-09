@@ -21,12 +21,15 @@
 //         UART 字节通道（Baud_gen + Uart_tx + Uart_rx + Fifo_8_16）：模式 1 走 31250，其余走 115200
 //         文件模式通路（File_ram + Smf_loader + Smf_prescan + Event_ram）
 //         合成引擎（Voice_alloc + Synth_engine + Wave_gen + Env_ar + Pwm_dac）
-// 待加入：I2S 与 I2C、PS/2 接收、录制、事件回放与主控 FSM
+//         WM8960 音频通路（I2c_master + Wm8960_init + I2s_tx），模块走 Pmod JC
+// 待加入：PS/2 接收、录制、事件回放与主控 FSM
 //
 // Re: 26.12.02 添加 UART 通信以及丢包自检
 // Re: 26.12.03 回环通路加 16 字节发送 FIFO，长突发不再丢字节
 // Re: 26.12.05 mode3接入 File_ram + Smf_loader + Smf_prescan，加载完自动预扫描
 // Re: 26.12.08 添加 16 声部合成引擎
+// Re: 26.12.09 添加 WM8960：I2C 初始化 + I2S 从机发送；I2S 模式下合成引擎改由 LRCK 打拍
+// Re: 26.12.09 WORKREPORT005：JC 脚位按模块 P2 的物理顺序重排；模式 2/3 的 LED10 改成 I2S 时钟就绪
 
 module MIDI_top #(
     parameter [19:0] C_DB_CNT     = 20'd1000000,  // 按键消抖计数，10 ms
@@ -34,7 +37,11 @@ module MIDI_top #(
     parameter [15:0] C_ATK_STEP   = 16'd269,      // AR 包络起音步长，约 5 ms
     parameter [15:0] C_REL_STEP   = 16'd11,       // AR 包络释音步长，约 120 ms
     parameter [3:0]  C_CRUSH_BITS = 4'd0,         // bitcrush 砍掉低 N 位，0 = 关
-    parameter [1:0]  C_OUT_GAIN   = 2'd2          // 输出增益：0 = x1、1 = x2、2 = x3、3 = x4
+    parameter [1:0]  C_OUT_GAIN   = 2'd2,         // 输出增益：0 = x1、1 = x2、2 = x3、3 = x4
+    parameter [15:0] C_I2C_HALF   = 16'd500,      // I2C SCL 半周期拍数，500 拍 = 100 kHz
+    parameter [7:0]  C_INIT_RST_MS = 8'd1,        // WM8960 复位寄存器后的等待
+    parameter [7:0]  C_INIT_PLL_MS = 8'd10,       // PLL 使能后的等待
+    parameter [7:0]  C_INIT_UNM_MS = 8'd2         // DAC 上电到解静音的等待
 )(
     input         I_Clk,     // 100 MHz 板载时钟
     input         I_Rst_n,   // CPU_RESETN，低有效
@@ -47,6 +54,12 @@ module MIDI_top #(
     input         I_UartRx,  // 板载 USB-UART 收（C4，PC 的 TXD）
     output        O_UartTx,  // 板载 USB-UART 发（D4，PC 的 RXD）
     output        O_AudPwm,  // 板载单声道音频 PWM（A11 的 AUD_PWM，开漏：1 = 高阻）
+    // WM8960 音频模块（Pmod JC）：I2C 控制 + I2S 从机发送
+    inout         IO_I2cScl, // I2C 时钟（JC3 = J2，开漏）
+    inout         IO_I2cSda, // I2C 数据（JC4 = G6，开漏）
+    input         I_I2sBclk, // codec 的 BCLK（JC2 = F6，3.125 MHz）
+    input         I_I2sLrck, // codec 的 LRCK（JC1 = K1，48.828 kHz）
+    output        O_I2sSdata,// I2S 数据进 codec（JC7 = E7）
     output [15:0] O_Led,     // 16 位 LED
     output [7:0]  O_An,      // 数码管位选，低有效
     output [6:0]  O_Seg,     // 数码管段码，低有效
@@ -305,10 +318,80 @@ module MIDI_top #(
         .O_Empty (W_FifoEmpty)
     );
 
-    // ---------------- 合成引擎（T004） ----------------
+    // ---------------- WM8960 音频模块：I2C 初始化 + I2S 从机发送 ----------------
+    // 模块自带 24 MHz 晶振硬连 codec MCLK，所以 codec 做 I2S 主机，FPGA 只做从机发送
+    wire        W_I2cGo;        // 初始化表请求一次写
+    wire [6:0]  W_I2cReg;
+    wire [8:0]  W_I2cData;
+    wire        W_I2cDone;
+    wire        W_I2cAck;
+    wire        W_I2cErr;
+    wire        W_I2cBusy;
+    wire        W_InitDone;
+    wire        W_InitErr;
+
+    I2c_master #(
+        .C_HALF (C_I2C_HALF)
+    ) u_i2c_master (
+        .I_Clk   (I_Clk),
+        .I_Rst   (W_Rst),
+        .I_Start (W_I2cGo),
+        .I_Addr  (7'h1A),          // WM8960 7 bit 地址 0x1A，写地址 0x34
+        .I_Reg   (W_I2cReg),
+        .I_Data  (W_I2cData),
+        .O_Busy  (W_I2cBusy),
+        .O_Done  (W_I2cDone),
+        .O_Ack   (W_I2cAck),
+        .O_Err   (W_I2cErr),
+        .IO_Scl  (IO_I2cScl),
+        .IO_Sda  (IO_I2cSda)
+    );
+
+    // 上电自动跑一遍初始化表；出错后不再重来，等复位
+    wire W_InitStart = ~W_InitDone & ~W_InitErr;
+
+    Wm8960_init #(
+        .C_RST_MS (C_INIT_RST_MS),
+        .C_PLL_MS (C_INIT_PLL_MS),
+        .C_UNM_MS (C_INIT_UNM_MS)
+    ) u_wm8960_init (
+        .I_Clk    (I_Clk),
+        .I_Rst    (W_Rst),
+        .I_Start  (W_InitStart),
+        .I_TickMs (W_TickEn),
+        .O_Busy   (),
+        .O_Done   (W_InitDone),
+        .O_Err    (W_InitErr),
+        .O_Start  (W_I2cGo),
+        .O_Reg    (W_I2cReg),
+        .O_Data   (W_I2cData),
+        .I_Done   (W_I2cDone),
+        .I_Ack    (W_I2cAck)
+    );
+
+    // I2S 从机发送：每帧向合成引擎要一个样本，左/右声道写同一样本（单声道）
+    wire [15:0] W_Sample;
+    wire        W_SampleValid;
+    wire        W_SampleReq;
+    wire        W_I2sReady;
+
+    I2s_tx u_i2s_tx (
+        .I_Clk         (I_Clk),
+        .I_Rst         (W_Rst),
+        .I_Bclk        (I_I2sBclk),
+        .I_Lrck        (I_I2sLrck),
+        .I_TickMs      (W_TickEn),
+        .I_Sample      (W_Sample),
+        .I_SampleValid (W_SampleValid),
+        .O_SampleReq   (W_SampleReq),
+        .O_Sdata       (O_I2sSdata),
+        .O_Ready       (W_I2sReady)
+    );
+
+    // ---------------- 合成引擎 ----------------
     // 事件源：5 个按键临时当 5 键演示键盘，按住发声、松开释放（T006 换成 PS/2）
     // 音色按通道查表：BTNC / BTNR 走 ch0（脉冲 25%）、BTNU 走 ch9、BTND 走 ch4（三角）、
-    // BTNL 走 ch10（锯齿）；力度固定 100（CONFIRM002_A）
+    // BTNL 走 ch10（锯齿）；力度固定 100
     wire [4:0] W_DemoLev = {W_LevC, W_LevD, W_LevL, W_LevR, W_LevU};
 
     reg  [4:0] DemoRep;   // 已经上报过的按键电平
@@ -346,6 +429,28 @@ module MIDI_top #(
         endcase
     end
 
+    // 事件先打一拍再送分配器（T004 笔记里记的改法）：把"消抖 -> 优先级选择"和
+    // "分配器内部 16 路匹配 -> 引用计数"两段分开；T004 综合/实现里 WNS 最差的那条
+    // 路径（u_db_l/Stable -> u_voice_alloc/R_Ref）就是这两段串在一起
+    reg        EvValidR;
+    reg        EvOnR;
+    reg [6:0]  EvNoteR;
+    reg [3:0]  EvChR;
+
+    always @(posedge I_Clk) begin
+        if (W_Rst) begin
+            EvValidR <= 1'b0;
+            EvOnR    <= 1'b0;
+            EvNoteR  <= 7'd0;
+            EvChR    <= 4'd0;
+        end else begin
+            EvValidR <= DemoAny;
+            EvOnR    <= W_DemoLev[DemoIdx];
+            EvNoteR  <= DemoNote;
+            EvChR    <= DemoCh;
+        end
+    end
+
     wire        W_VoiceCtrlWe;
     wire        W_VoiceGateWe;
     wire [3:0]  W_VoiceIdx;
@@ -354,16 +459,20 @@ module MIDI_top #(
     wire [1:0]  W_VoiceWave;
     wire        W_VoiceGate;
     wire [15:0] W_VoiceBusy;
-    wire [15:0] W_Sample;
+
+    // 采样节拍：模式 2/3 走 I2S，合成引擎由 LRCK 打拍（100 MHz 与模块 24 MHz 不同源，
+    // 自由跑会每 0.4 s 滑一帧）；codec 还没起时钟时退回 2048 tick，PWM 出口照样出声
+    wire W_IsI2s   = (W_Mode >= 2'd2);
+    wire W_SynthEn = (W_IsI2s & W_I2sReady) ? W_SampleReq : W_LrckEn;
 
     Voice_alloc u_voice_alloc (
         .I_Clk      (I_Clk),
         .I_Rst      (W_Rst),
-        .I_EvValid  (DemoAny),
-        .I_EvOn     (W_DemoLev[DemoIdx]),
-        .I_EvNote   (DemoNote),
+        .I_EvValid  (EvValidR),
+        .I_EvOn     (EvOnR),
+        .I_EvNote   (EvNoteR),
         .I_EvVel    (7'd100),
-        .I_EvCh     (DemoCh),
+        .I_EvCh     (EvChR),
         .O_EvReady  (),
         .I_Busy     (W_VoiceBusy),
         .O_CtrlWe   (W_VoiceCtrlWe),
@@ -383,7 +492,7 @@ module MIDI_top #(
     ) u_synth_engine (
         .I_Clk         (I_Clk),
         .I_Rst         (W_Rst),
-        .I_SampleEn    (W_LrckEn),
+        .I_SampleEn    (W_SynthEn),
         .I_CtrlWe      (W_VoiceCtrlWe),
         .I_GateWe      (W_VoiceGateWe),
         .I_VoiceIdx    (W_VoiceIdx),
@@ -393,7 +502,7 @@ module MIDI_top #(
         .I_Gate        (W_VoiceGate),
         .O_Busy        (W_VoiceBusy),
         .O_Sample      (W_Sample),
-        .O_SampleValid ()
+        .O_SampleValid (W_SampleValid)
     );
 
     // 板载单声道音频：PWM 从 A11（AUD_PWM）出，开漏驱动，板上已有上拉到模拟 3.3 V
@@ -556,16 +665,18 @@ module MIDI_top #(
     //   LED5     mode3：加载完成
     //   LED6     mode3：加载/预扫描错误
     //   LED7-5   最近按键编号
-    //   LED12-8  消抖后按键电平 {C,U,D,L,R}
-    //   LED13    MCLK 使能指示（1 周期脉冲，肉眼只能看出闪烁感）
+    //   LED11-8  消抖后按键电平 {U,D,L,R}（T005 起 LED12 改作 WM8960 错误指示；
+    //            模式 2/3 时 LED10 改作 I2S 时钟就绪：BCLK 在跑就亮，没有示波器也能判断）
+    //   LED12    WM8960 初始化出错（三次重试后仍有 NACK 或 I2C 超时，亮住）
+    //   LED13    WM8960 初始化完成（I2C 表跑完，亮住；T005 之前是 MCLK 使能）
     //   LED14    UART 收字节活动（每收一个字节或一次帧错/溢出翻转一次）
     //   LED15    UART 发字节活动（每发一帧翻转一次，队首出队即翻）
     reg [15:0] LedR;
 
     always @(*) begin
         LedR = {
-            LedTx, LedRx, W_MclkEn,
-            W_LevC, W_LevU, W_LevD, W_LevL, W_LevR,
+            LedTx, LedRx, W_InitDone,
+            (W_InitErr | W_I2cErr), W_LevU, W_LevD, W_LevL, W_LevR,
             BtnCode,
             RunEn,
             Hb,
@@ -577,6 +688,12 @@ module MIDI_top #(
             LedR[5] = W_LoadDone;
             LedR[6] = W_LoadErr | W_ScanErr;
             LedR[7] = W_EvEndOk;
+        end
+        // 模式 2/3 走 I2S：LED10（原 BTNL 电平）改作"codec 时钟在跑"指示。
+        // W_I2sReady 由 I2s_tx 数 BCLK 边沿得到：1 ms 内没边沿就清掉，
+        // 所以 PLL 没锁 / LRCK 被拉死时这个灯不会亮，比示波器好使
+        if (W_IsI2s) begin
+            LedR[10] = W_I2sReady;
         end
     end
 
