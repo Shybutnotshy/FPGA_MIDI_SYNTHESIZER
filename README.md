@@ -20,8 +20,20 @@
 - UART 字节通道（Baud_gen + Uart_tx + Uart_rx + Fifo_8_16）：模式 1 走 31250，其余走 115200
 - 文件模式通路（File_ram + Smf_loader + Smf_prescan + Event_ram）
 - 16 声部合成引擎（Voice_alloc + Synth_engine + Wave_gen + Env_ar + Pwm_dac）
+- WM8960 音频通路（I2c_master + Wm8960_init + I2s_tx），模块走 Pmod JC
 
-待加入：I2S 与 I2C、PS/2 接收、录制与主控 FSM
+待加入：PS/2 接收、录制与主控 FSM
+
+项目文件编码：GBK
+目录：
+- /sources *设计文件*
+  - /basic *基础模块*
+  - /func  *功能模块*
+  - /main  *顶层模块*
+- /sim     *仿真文件*
+- /constrs *约束文件*
+- /scripts *测试脚本*
+
 
 | 编号 | 任务 | 依赖 | 需要外围模块 | 状态 |
 | --- | --- | --- | --- | --- |
