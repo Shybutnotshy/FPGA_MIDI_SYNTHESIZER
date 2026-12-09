@@ -12,6 +12,8 @@
 // Re: 26.12.08 加合成引擎与 PWM 用例：静音时 A11 占空比 50%、按住 BTNC 后占空比随波形摆动、
 //             松开后回到 50%；包络步长参数化成 60000，起落各两个样本就到端点。
 // Re: 26.12.08 合成引擎加输出增益 x3，按住 BTNC 的占空比从 487/586 变成 437/736。
+// Re: 26.12.09 加 WM8960 用例：I2C 从机 BFM 应答初始化表、LED13 完成、LED12 无错；
+//             I2S BFM 产生 3.125 MHz/48.828 kHz，模式 2 下检查帧数据与 O_SampleReq。
 
 module MIDI_top_tb;
 
@@ -30,6 +32,11 @@ module MIDI_top_tb;
     wire [6:0]  O_Seg;
     wire        O_Dp;
     wire        O_AudPwm;
+    wire        IO_I2cScl;
+    wire        IO_I2cSda;
+    reg         I_I2sBclk;
+    reg         I_I2sLrck;
+    wire        O_I2sSdata;
 
     integer CheckCnt;
     integer FailCnt;
@@ -47,10 +54,14 @@ module MIDI_top_tb;
     always #5 I_Clk = ~I_Clk;
 
     MIDI_top #(
-        .C_DB_CNT   (20'd200),
-        .C_SCAN_DIV (32'd100),
-        .C_ATK_STEP (16'd60000),      // 起音 2 个样本到满幅，免得仿真跑 5 ms
-        .C_REL_STEP (16'd60000)       // 释音 2 个样本到零
+        .C_DB_CNT      (20'd200),
+        .C_SCAN_DIV    (32'd100),
+        .C_ATK_STEP    (16'd60000),   // 起音 2 个样本到满幅，免得仿真跑 5 ms
+        .C_REL_STEP    (16'd60000),   // 释音 2 个样本到零
+        .C_I2C_HALF    (16'd16),      // 仿真里 I2C 快一点，160 ns 一个半周期
+        .C_INIT_RST_MS (8'd0),        // 三处等待都置 0，初始化几十微秒就结束
+        .C_INIT_PLL_MS (8'd0),
+        .C_INIT_UNM_MS (8'd0)
     ) u_dut (
         .I_Clk     (I_Clk),
         .I_Rst_n   (I_Rst_n),
@@ -66,8 +77,81 @@ module MIDI_top_tb;
         .O_An      (O_An),
         .O_Seg     (O_Seg),
         .O_Dp      (O_Dp),
-        .O_AudPwm  (O_AudPwm)
+        .O_AudPwm  (O_AudPwm),
+        .IO_I2cScl (IO_I2cScl),
+        .IO_I2cSda (IO_I2cSda),
+        .I_I2sBclk (I_I2sBclk),
+        .I_I2sLrck (I_I2sLrck),
+        .O_I2sSdata(O_I2sSdata)
     );
+
+    // ---------------- WM8960 用的两个 BFM ----------------
+    // 1) I2C 从机：开漏总线（pull1 上拉 + 强 0），每 8 位后的第 9 个时钟拉低 SDA 应答
+    // 2) I2S 主机：BCLK 3.125 MHz、LRCK 48.828 kHz，顺带按 I2S 时序收 16 bit 数据
+
+    reg        TbSdaLow;
+    reg        SclD;
+    reg        SdaD;
+    integer    I2cBitCnt;
+    assign (pull1, pull0) IO_I2cScl = 1'b1;
+    assign (pull1, pull0) IO_I2cSda = 1'b1;
+    assign IO_I2cSda = TbSdaLow ? 1'b0 : 1'bz;
+
+    always @(posedge I_Clk) begin
+        SclD <= IO_I2cScl;
+        SdaD <= IO_I2cSda;
+        if (I_Rst_n) begin
+            // START：SCL 高时 SDA 下降，位计数清零
+            if (SdaD && !IO_I2cSda && (IO_I2cScl === 1'b1)) begin
+                I2cBitCnt <= 0;
+                TbSdaLow  <= 1'b0;
+            end
+            // SCL 下降沿：第 9 / 18 / 27 个下降沿是应答位（地址 + 两个数据字节），从机拉低 SDA
+            if (SclD && !IO_I2cScl) begin
+                if ((I2cBitCnt == 8) || (I2cBitCnt == 17) || (I2cBitCnt == 26)) TbSdaLow <= 1'b1;
+                else                                                             TbSdaLow <= 1'b0;
+                if (I2cBitCnt < 30) I2cBitCnt <= I2cBitCnt + 1;
+            end
+        end
+    end
+
+    integer I2sHalfBit;
+    integer I2sBclkCnt;
+    integer I2sGood;
+    integer I2sReqCnt;
+    reg [15:0] I2sWord;
+    reg [15:0] I2sLast;
+
+    initial begin
+        I_I2sBclk  = 1'b0;
+        I_I2sLrck  = 1'b0;
+        I2sHalfBit = 0;
+        I2sBclkCnt = 0;
+        I2sGood    = 0;
+        I2sWord    = 16'd0;
+        I2sLast    = 16'd0;
+        forever begin
+            #160 I_I2sBclk = 1'b0;
+            I2sBclkCnt = I2sBclkCnt + 1;
+            if (I2sBclkCnt == 32) begin
+                if (I2sHalfBit >= 17) begin
+                    I2sLast = I2sWord;      // 半帧收齐 16 bit
+                    I2sGood = I2sGood + 1;
+                end
+                I2sBclkCnt = 0;
+                I_I2sLrck  = ~I_I2sLrck;
+                I2sHalfBit = 0;
+            end
+            #160 I_I2sBclk = 1'b1;
+            // LRCK 后第 1 个上升沿是上一帧的补零，第 2..17 个才是 16 bit 数据
+            if ((I2sHalfBit >= 1) && (I2sHalfBit <= 16)) begin
+                I2sWord = {I2sWord[14:0], O_I2sSdata};
+            end
+            I2sHalfBit = I2sHalfBit + 1;
+        end
+    end
+
+    always @(posedge I_Clk) if (u_dut.W_SampleReq) I2sReqCnt <= I2sReqCnt + 1;
 
     function [6:0] seg_of;
         input [3:0] v;
@@ -264,6 +348,11 @@ module MIDI_top_tb;
         I_BtnL = 1'b0;
         I_BtnR = 1'b0;
         I_UartRx = 1'b1;
+        TbSdaLow  = 1'b0;
+        SclD      = 1'b1;
+        SdaD      = 1'b1;
+        I2cBitCnt = 0;
+        I2sReqCnt = 0;
 
         I_Rst_n = 1'b0;
         #2000;
@@ -491,6 +580,62 @@ module MIDI_top_tb;
         wait_echo(1);
         check_echo(0, 8'h77);
         CapEn = 0;
+
+        // ---------------- WM8960 初始化与 I2S（T005） ----------------
+        $display("MIDI_top: WM8960 init finished (led13) and reported no error (led12)");
+        check_led((O_Led >> 13) & 1'h1, 1);
+        check_led((O_Led >> 12) & 1'h1, 0);
+
+        $display("MIDI_top: mode 2 asks for one I2S sample per half frame (20480 cycles = 20)");
+        I_SwMode = 3'b010;
+        settle;
+        I2sReqCnt = 0;
+        repeat (20480) @(posedge I_Clk);
+        CheckCnt = CheckCnt + 1;
+        if ((I2sReqCnt < 19) || (I2sReqCnt > 21)) begin
+            FailCnt = FailCnt + 1;
+            $display("   FAIL: %0d sample requests in 20480 cycles, expect 20", I2sReqCnt);
+        end
+
+        $display("MIDI_top: the I2S frame carries the synth sample while BTNC is held");
+        I_BtnC = 1'b1;
+        repeat (20000) @(posedge I_Clk);
+        t = 0;
+        k = I2sGood + 3;
+        while ((I2sGood < k) && (t < 40000)) begin
+            @(posedge I_Clk);
+            t = t + 1;
+        end
+        CheckCnt = CheckCnt + 1;
+        if (I2sGood < k) begin
+            FailCnt = FailCnt + 1;
+            $display("   FAIL: no complete I2S frame captured");
+        end
+        CheckCnt = CheckCnt + 1;
+        if ((I2sLast !== 16'd14397) && (I2sLast !== 16'hED40)) begin
+            FailCnt = FailCnt + 1;
+            $display("   FAIL: I2S word = %04h, expect 383D (14397) or ED40 (-4800)", I2sLast);
+        end
+
+        $display("MIDI_top: releasing BTNC drives the I2S word back to zero");
+        I_BtnC = 1'b0;
+        repeat (20000) @(posedge I_Clk);
+        t = 0;
+        k = I2sGood + 3;
+        while ((I2sGood < k) && (t < 40000)) begin
+            @(posedge I_Clk);
+            t = t + 1;
+        end
+        CheckCnt = CheckCnt + 1;
+        if (I2sLast !== 16'd0) begin
+            FailCnt = FailCnt + 1;
+            $display("   FAIL: I2S word after release = %04h, expect 0000", I2sLast);
+        end
+        CheckCnt = CheckCnt + 1;
+        if (I2sGood < k) begin
+            FailCnt = FailCnt + 1;
+            $display("   FAIL: no I2S frame after release");
+        end
 
         // ---------------- 合成引擎与 PWM（T004） ----------------
         // 静音：PWM 占空比 50%（高阻 512/1024 拍），不是 0%
