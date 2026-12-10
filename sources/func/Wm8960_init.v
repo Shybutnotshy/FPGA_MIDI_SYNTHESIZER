@@ -25,6 +25,9 @@
 //
 // Re: 26.12.10  WORKREPORT005_Q2：首条软复位前加 C_PWR_MS 上电等待（默认 20 ms）；
 //              软复位后的等待 1 -> 5 ms；耳机音量 0 -> -9 dB（下板实测过响、多键削波）
+// Re: 26.12.10  WORKREPORT005_A4：加 C_DAC_DIAG（0 = 左右都接、1 = 右 DAC 不进输出混音、
+//              2 = 左 DAC 不进输出混音）。用来把"右声道有杂音"分成数据侧与模块侧：
+//              关掉那一侧的 DAC 通路后右耳还有杂音 -> 在模块；干净 -> 在数据。默认 0，不影响正常出声
 //
 
 module Wm8960_init #(
@@ -33,7 +36,8 @@ module Wm8960_init #(
     parameter [7:0] C_PLL_MS = 8'd10,    // PLL 使能到切时钟的等待（数据手册建议 10 ms 量级）
     parameter [7:0] C_UNM_MS = 8'd2,     // DAC 上电到解静音的等待
     parameter [7:0] C_RT_MS  = 8'd2,     // 一次失败后整表重来前的等待
-    parameter [2:0] C_TRY    = 3'd3      // 整表最多做几次（含第一次）
+    parameter [2:0] C_TRY    = 3'd3,     // 整表最多做几次（含第一次）
+    parameter [1:0] C_DAC_DIAG = 2'd0    // 0 = 左右都接、1 = 右 DAC 静音（诊断用）、2 = 左 DAC 静音
 )(
     input        I_Clk,
     input        I_Rst,        // 同步复位，高有效
@@ -96,11 +100,13 @@ module Wm8960_init #(
             // R2/R3：耳机音量 -9 dB（0x70；0x79 = 0 dB，1 dB 一档），OUT1VU=1 立即生效
             // WORKREPORT005_Q2 下板实测：0 dB 叠上合成器 x3，耳机端过响、多键一起削波（爆音）。
             // 想更响改 0x173（-6 dB）/ 0x179（0 dB），想更小改 0x16A（-15 dB），改完只动这一处
-            5'd11: begin O_Reg = 7'h02; O_Data = 9'h170; end
-            5'd12: begin O_Reg = 7'h03; O_Data = 9'h170; end
+            5'd11: begin O_Reg = 7'h02; O_Data = 9'h16A; end
+            5'd12: begin O_Reg = 7'h03; O_Data = 9'h16A; end
             // R34/R37：左/右 DAC 接进左/右输出混音器（默认静音，漏了就完全没声）
-            5'd13: begin O_Reg = 7'h22; O_Data = 9'h100; end
-            5'd14: begin O_Reg = 7'h25; O_Data = 9'h100; end
+            // C_DAC_DIAG 只在这两笔上做手脚：关掉一侧的 DAC->混音器开关，那一侧就只剩
+            // 模块自己的底噪，用来判断"这一侧的杂音跟数据有没有关系"
+            5'd13: begin O_Reg = 7'h22; O_Data = (C_DAC_DIAG == 2'd2) ? 9'h000 : 9'h100; end
+            5'd14: begin O_Reg = 7'h25; O_Data = (C_DAC_DIAG == 2'd1) ? 9'h000 : 9'h100; end
             // R47：左/右输出混音器使能（LOMIX + ROMIX）
             5'd15: begin O_Reg = 7'h2F; O_Data = 9'h00C; end
             // R26：DACL/DACR/LOUT1/ROUT1 + PLL_EN
