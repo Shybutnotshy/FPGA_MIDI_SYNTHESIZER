@@ -18,13 +18,18 @@
 //        R37 (0x25) bit8 RD2RO               右 DAC -> 右输出混音（默认 0 = 静音）
 //   5. R26 = 0x1E1 才把 DACL/DACR/LOUT1/ROUT1 四个输出级一起上电，最后 R5 = 0x000 解 DACMU
 // 延时都用 1 ms 使能 I_TickMs 数，语义是"写这一项之前先等几毫秒"，所以要挂在"被等的那一项"上：
-//   复位后等 C_RST_MS 再写 R25、PLL 使能后等 C_PLL_MS 再写 R4、DAC 上电后等 C_UNM_MS 再解静音
+//   上电后等 C_PWR_MS 再发软复位、软复位后等 C_RST_MS 再写 R25、PLL 使能后等 C_PLL_MS 再写 R4、
+//   DAC 上电后等 C_UNM_MS 再解静音
 // 容错：任一寄存器 NACK 或 I2C 超时都不直接认输，先等 C_RT_MS 再整表重来，最多 C_TRY 次；
 //       全部失败才拉 O_Err（对应下板"复位后 LED13 有时不亮"）
 //
+// Re: 26.12.10  WORKREPORT005_Q2：首条软复位前加 C_PWR_MS 上电等待（默认 20 ms）；
+//              软复位后的等待 1 -> 5 ms；耳机音量 0 -> -9 dB（下板实测过响、多键削波）
+//
 
 module Wm8960_init #(
-    parameter [7:0] C_RST_MS = 8'd1,     // 复位寄存器写完后的等待
+    parameter [7:0] C_PWR_MS = 8'd20,    // 上电/配置完成后先等这么久再写第一条（等 codec 出 POR）
+    parameter [7:0] C_RST_MS = 8'd5,     // 软复位寄存器写完后的等待（手册要求 >= 1 ms，留余量）
     parameter [7:0] C_PLL_MS = 8'd10,    // PLL 使能到切时钟的等待（数据手册建议 10 ms 量级）
     parameter [7:0] C_UNM_MS = 8'd2,     // DAC 上电到解静音的等待
     parameter [7:0] C_RT_MS  = 8'd2,     // 一次失败后整表重来前的等待
@@ -69,7 +74,7 @@ module Wm8960_init #(
         Dly    = 8'd0;
         case (Idx)
             // 软复位
-            5'd0:  begin O_Reg = 7'h0F; O_Data = 9'h000; end
+            5'd0:  begin O_Reg = 7'h0F; O_Data = 9'h000; Dly = C_PWR_MS; end
             // R25：VREF 上电 + VMIDSEL=11（2 x 5k，快速启动）；复位之后先等 C_RST_MS
             5'd1:  begin O_Reg = 7'h19; O_Data = 9'h1C0; Dly = C_RST_MS; end
             // R52：SDM=1、PLLPRESCALE=1（24 -> 12 MHz）、PLLN=8
@@ -88,9 +93,11 @@ module Wm8960_init #(
             5'd9:  begin O_Reg = 7'h07; O_Data = 9'h042; end
             // R9：ALRCGPIO=1，ADCLRC/GPIO1 改 GPIO，别和 DACLRC 抢 WS
             5'd10: begin O_Reg = 7'h09; O_Data = 9'h040; end
-            // R2/R3：耳机音量 0 dB（0x79），OUT1VU=1 立即生效
-            5'd11: begin O_Reg = 7'h02; O_Data = 9'h179; end
-            5'd12: begin O_Reg = 7'h03; O_Data = 9'h179; end
+            // R2/R3：耳机音量 -9 dB（0x70；0x79 = 0 dB，1 dB 一档），OUT1VU=1 立即生效
+            // WORKREPORT005_Q2 下板实测：0 dB 叠上合成器 x3，耳机端过响、多键一起削波（爆音）。
+            // 想更响改 0x173（-6 dB）/ 0x179（0 dB），想更小改 0x16A（-15 dB），改完只动这一处
+            5'd11: begin O_Reg = 7'h02; O_Data = 9'h170; end
+            5'd12: begin O_Reg = 7'h03; O_Data = 9'h170; end
             // R34/R37：左/右 DAC 接进左/右输出混音器（默认静音，漏了就完全没声）
             5'd13: begin O_Reg = 7'h22; O_Data = 9'h100; end
             5'd14: begin O_Reg = 7'h25; O_Data = 9'h100; end

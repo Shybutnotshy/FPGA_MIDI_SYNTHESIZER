@@ -30,6 +30,7 @@
 // Re: 26.12.08 添加 16 声部合成引擎
 // Re: 26.12.09 添加 WM8960：I2C 初始化 + I2S 从机发送；I2S 模式下合成引擎改由 LRCK 打拍
 // Re: 26.12.09 WORKREPORT005：JC 脚位按模块 P2 的物理顺序重排；模式 2/3 的 LED10 改成 I2S 时钟就绪
+// Re: 26.12.10 WORKREPORT005_Q2：加 C_INIT_PWR_MS（I2C 首条写入前的上电等待）
 
 module MIDI_top #(
     parameter [19:0] C_DB_CNT     = 20'd1000000,  // 按键消抖计数，10 ms
@@ -39,7 +40,8 @@ module MIDI_top #(
     parameter [3:0]  C_CRUSH_BITS = 4'd0,         // bitcrush 砍掉低 N 位，0 = 关
     parameter [1:0]  C_OUT_GAIN   = 2'd2,         // 输出增益：0 = x1、1 = x2、2 = x3、3 = x4
     parameter [15:0] C_I2C_HALF   = 16'd500,      // I2C SCL 半周期拍数，500 拍 = 100 kHz
-    parameter [7:0]  C_INIT_RST_MS = 8'd1,        // WM8960 复位寄存器后的等待
+    parameter [7:0]  C_INIT_PWR_MS = 8'd20,       // WM8960 上电到首条软复位的等待
+    parameter [7:0]  C_INIT_RST_MS = 8'd5,        // WM8960 软复位寄存器后的等待
     parameter [7:0]  C_INIT_PLL_MS = 8'd10,       // PLL 使能后的等待
     parameter [7:0]  C_INIT_UNM_MS = 8'd2         // DAC 上电到解静音的等待
 )(
@@ -351,6 +353,7 @@ module MIDI_top #(
     wire W_InitStart = ~W_InitDone & ~W_InitErr;
 
     Wm8960_init #(
+        .C_PWR_MS (C_INIT_PWR_MS),
         .C_RST_MS (C_INIT_RST_MS),
         .C_PLL_MS (C_INIT_PLL_MS),
         .C_UNM_MS (C_INIT_UNM_MS)
@@ -471,7 +474,7 @@ module MIDI_top #(
         .I_EvValid  (EvValidR),
         .I_EvOn     (EvOnR),
         .I_EvNote   (EvNoteR),
-        .I_EvVel    (7'd100),
+        .I_EvVel    (7'd60),
         .I_EvCh     (EvChR),
         .O_EvReady  (),
         .I_Busy     (W_VoiceBusy),
@@ -518,6 +521,7 @@ module MIDI_top #(
     );
 
     assign O_AudPwm = W_PwmBit ? 1'bz : 1'b0;
+
 
     // ---------------- 自检计数与显示内容 DEBUG ----------------
     reg        RunEn;        // 自检计数运行标志
@@ -689,7 +693,7 @@ module MIDI_top #(
             LedR[6] = W_LoadErr | W_ScanErr;
             LedR[7] = W_EvEndOk;
         end
-        // 模式 2/3 走 I2S：LED10（原 BTNL 电平）改作"codec 时钟在跑"指示。
+        // 模式 2/3 走 I2S：LED10（原 BTND 电平）改作"codec 时钟在跑"指示。
         // W_I2sReady 由 I2s_tx 数 BCLK 边沿得到：1 ms 内没边沿就清掉，
         // 所以 PLL 没锁 / LRCK 被拉死时这个灯不会亮，比示波器好使
         if (W_IsI2s) begin
