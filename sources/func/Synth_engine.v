@@ -15,7 +15,7 @@ module Synth_engine #(
     parameter [15:0] C_REL_STEP   = 16'd11,     // 释音步长，120 ms
     parameter [4:0]  C_MIX_SHIFT  = 5'd25,      // 混音右移量：16 + 7 + 2
     parameter [3:0]  C_CRUSH_BITS = 4'd0,       // bitcrush 砍掉低 N 位，0 = 关
-    parameter [1:0]  C_OUT_GAIN   = 2'd0        // 输出增益：0 = x1、1 = x2、2 = x3、3 = x4
+    parameter [1:0]  C_OUT_GAIN   = 2'd2        // 输出增益：0 = x1、1 = x2、2 = x3、3 = x4
 )(
     input         I_Clk,
     input         I_Rst,         // 同步复位，高有效
