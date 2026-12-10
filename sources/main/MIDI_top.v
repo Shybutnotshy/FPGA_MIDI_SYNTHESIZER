@@ -31,6 +31,8 @@
 // Re: 26.12.09 添加 WM8960：I2C 初始化 + I2S 从机发送；I2S 模式下合成引擎改由 LRCK 打拍
 // Re: 26.12.09 WORKREPORT005：JC 脚位按模块 P2 的物理顺序重排；模式 2/3 的 LED10 改成 I2S 时钟就绪
 // Re: 26.12.10 WORKREPORT005_Q2：加 C_INIT_PWR_MS（I2C 首条写入前的上电等待）
+// Re: 26.12.10 WORKREPORT005_A4：I2S 帧边界改在位内 3/4 处取（见 I2s_tx 头注释）；
+//         加 C_DAC_DIAG，把左右声道分开静音，用来把"右声道杂音"分成数据侧与模块侧
 
 module MIDI_top #(
     parameter [19:0] C_DB_CNT     = 20'd1000000,  // 按键消抖计数，10 ms
@@ -43,7 +45,8 @@ module MIDI_top #(
     parameter [7:0]  C_INIT_PWR_MS = 8'd20,       // WM8960 上电到首条软复位的等待
     parameter [7:0]  C_INIT_RST_MS = 8'd5,        // WM8960 软复位寄存器后的等待
     parameter [7:0]  C_INIT_PLL_MS = 8'd10,       // PLL 使能后的等待
-    parameter [7:0]  C_INIT_UNM_MS = 8'd2         // DAC 上电到解静音的等待
+    parameter [7:0]  C_INIT_UNM_MS = 8'd2,        // DAC 上电到解静音的等待
+    parameter [1:0]  C_DAC_DIAG   = 2'd0          // WM8960 声道诊断：0 = 正常、1 = 右静音、2 = 左静音
 )(
     input         I_Clk,     // 100 MHz 板载时钟
     input         I_Rst_n,   // CPU_RESETN，低有效
@@ -356,7 +359,8 @@ module MIDI_top #(
         .C_PWR_MS (C_INIT_PWR_MS),
         .C_RST_MS (C_INIT_RST_MS),
         .C_PLL_MS (C_INIT_PLL_MS),
-        .C_UNM_MS (C_INIT_UNM_MS)
+        .C_UNM_MS (C_INIT_UNM_MS),
+        .C_DAC_DIAG (C_DAC_DIAG)
     ) u_wm8960_init (
         .I_Clk    (I_Clk),
         .I_Rst    (W_Rst),
