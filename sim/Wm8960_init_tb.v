@@ -10,6 +10,8 @@
 // 延时参数在这里改小（4 / 2 / 5 / 3 个节拍），节拍由 tb 自己灌，不真跑毫秒。
 //
 // Re: 26.12.10  WORKREPORT005_Q2：多一条 C_PWR_MS 上电等待，耳机音量 0x179 -> 0x170（-9 dB）
+// Re: 26.12.10  WORKREPORT005_A4：音量按用户下板试听后定的档位改成 0x16A（-15 dB）；
+//               本轮新增的 C_DAC_DIAG 默认 0，表值不变（诊断用的 1/2 档不在这里覆盖）
 // Re: 26.12.09  WORKREPORT005：表从 15 条加到 18 条（补 R34/R37/R47），加"一次 NACK 重试能过"
 //             与"连续 NACK 三次才报错"两个用例
 //
@@ -137,8 +139,8 @@ module Wm8960_init_tb;
             ExpReg[8]  = 7'h08; ExpData[8]  = 9'h1C4;   // R8 BCLKDIV=4
             ExpReg[9]  = 7'h07; ExpData[9]  = 9'h042;   // R7 master 16 bit I2S
             ExpReg[10] = 7'h09; ExpData[10] = 9'h040;   // R9 ALRCGPIO
-            ExpReg[11] = 7'h02; ExpData[11] = 9'h170;   // R2 -9 dB
-            ExpReg[12] = 7'h03; ExpData[12] = 9'h170;   // R3 -9 dB
+            ExpReg[11] = 7'h02; ExpData[11] = 9'h16A;   // R2 -15 dB
+            ExpReg[12] = 7'h03; ExpData[12] = 9'h16A;   // R3 -15 dB
             ExpReg[13] = 7'h22; ExpData[13] = 9'h100;   // R34 LD2LO：DAC 进左输出混音
             ExpReg[14] = 7'h25; ExpData[14] = 9'h100;   // R37 RD2RO：DAC 进右输出混音
             ExpReg[15] = 7'h2F; ExpData[15] = 9'h00C;   // R47 LOMIX + ROMIX

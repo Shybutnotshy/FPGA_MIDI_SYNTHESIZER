@@ -7,6 +7,9 @@
 // 逐位比对 SDATA（MSB 在 LRCK 后第 2 个 BCLK 上升沿、16 bit 后补 0、左右声道同数据）、
 // 每个整帧一次 O_SampleReq、乒乓交换、左右声道同一样本、无时钟静音与失锁清 Ready。
 // 合成引擎用"66 拍后回一个样本"的模型顶替：样本值 = 0x1000 + 请求序号，逐帧可查。
+// 26.12.10 WORKREPORT005_A4：LRCK 的翻转比 BCLK 下降沿早 C_SKEW_NS（模拟 codec 两根引脚
+//   到 FPGA 的延迟差）。旧版 I2s_tx 对这个先后敏感（边界那一拍就装帧，整字右移一位），
+//   这个偏置下所有样本都会读错；新版在位内 3/4 处采 LRCK，与沿的先后无关。
 //
 // 帧序号与数据的关系（真帧 = 两个 LRCK 半周期；下面是半帧序号）：
 //   半帧 0/1（第一个整帧）：缓冲初值 0；帧首请求第 0 个样本，装帧早于样本回来，所以还是 0；
@@ -38,6 +41,9 @@ module I2s_tx_tb;
     reg [31:0] CapWord;
     reg        ChkEn;      // 1 = 本阶段的帧值参与比对
     reg        RunClk;
+
+    // LRCK 相对 BCLK 下降沿的提前量（ns）：codec 两根引脚到 FPGA 的延迟差，几 ns 就够跨采样沿
+    localparam integer C_SKEW_NS = 8;
 
     integer    DelayCnt;
     reg        Pend;
@@ -84,7 +90,7 @@ module I2s_tx_tb;
             if (!RunClk) begin
                 #100;
             end else begin
-                #160 I_Bclk = 1'b0;
+                #160;                                  // 位边界：LRCK 在这一刻翻
                 BclkCnt = BclkCnt + 1;
                 if (BclkCnt == 32) begin
                     BclkCnt = 0;
@@ -113,7 +119,8 @@ module I2s_tx_tb;
                     CapWord  = 32'd0;
                     FrameIdx = FrameIdx + 1;
                 end
-                #160 I_Bclk = 1'b1;
+                #C_SKEW_NS I_Bclk = 1'b0;                // BCLK 下降沿晚 C_SKEW_NS
+                #(160 - C_SKEW_NS) I_Bclk = 1'b1;        // 一位仍是 320 ns
                 CapWord = {CapWord[30:0], O_Sdata};
             end
         end
