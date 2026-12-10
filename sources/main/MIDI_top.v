@@ -474,7 +474,7 @@ module MIDI_top #(
         .I_EvValid  (EvValidR),
         .I_EvOn     (EvOnR),
         .I_EvNote   (EvNoteR),
-        .I_EvVel    (7'd60),
+        .I_EvVel    (7'd100),
         .I_EvCh     (EvChR),
         .O_EvReady  (),
         .I_Busy     (W_VoiceBusy),
