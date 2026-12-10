@@ -7,8 +7,9 @@
 // R2/R3 音量、R34/R37 DAC 进输出混音、R47 输出混音器使能、R26 开 DAC/耳机、R5 解静音；
 // PLL 等待按 1 ms 节拍数；NACK 先整表重来（最多 3 次），三次都失败才报 O_Err。
 // I2C 主机用寄存器级 BFM 顶替：看到 O_Start 就收下 O_Reg/O_Data，几个周期后回 I_Done/I_Ack。
-// 延时参数在这里改小（2 / 5 / 3 个节拍），节拍由 tb 自己灌，不真跑毫秒。
+// 延时参数在这里改小（4 / 2 / 5 / 3 个节拍），节拍由 tb 自己灌，不真跑毫秒。
 //
+// Re: 26.12.10  WORKREPORT005_Q2：多一条 C_PWR_MS 上电等待，耳机音量 0x179 -> 0x170（-9 dB）
 // Re: 26.12.09  WORKREPORT005：表从 15 条加到 18 条（补 R34/R37/R47），加"一次 NACK 重试能过"
 //             与"连续 NACK 三次才报错"两个用例
 //
@@ -54,6 +55,7 @@ module Wm8960_init_tb;
     end
 
     Wm8960_init #(
+        .C_PWR_MS (8'd4),
         .C_RST_MS (8'd2),
         .C_PLL_MS (8'd5),
         .C_UNM_MS (8'd3),
@@ -135,8 +137,8 @@ module Wm8960_init_tb;
             ExpReg[8]  = 7'h08; ExpData[8]  = 9'h1C4;   // R8 BCLKDIV=4
             ExpReg[9]  = 7'h07; ExpData[9]  = 9'h042;   // R7 master 16 bit I2S
             ExpReg[10] = 7'h09; ExpData[10] = 9'h040;   // R9 ALRCGPIO
-            ExpReg[11] = 7'h02; ExpData[11] = 9'h179;   // R2 0 dB
-            ExpReg[12] = 7'h03; ExpData[12] = 9'h179;   // R3 0 dB
+            ExpReg[11] = 7'h02; ExpData[11] = 9'h170;   // R2 -9 dB
+            ExpReg[12] = 7'h03; ExpData[12] = 9'h170;   // R3 -9 dB
             ExpReg[13] = 7'h22; ExpData[13] = 9'h100;   // R34 LD2LO：DAC 进左输出混音
             ExpReg[14] = 7'h25; ExpData[14] = 9'h100;   // R37 RD2RO：DAC 进右输出混音
             ExpReg[15] = 7'h2F; ExpData[15] = 9'h00C;   // R47 LOMIX + ROMIX
@@ -226,8 +228,8 @@ module Wm8960_init_tb;
         chk(O_Done, 1);
         cmp_table(0);
 
-        $display("Wm8960_init: the three delays consume 2 + 5 + 3 millisecond ticks");
-        chk(WaitTicks, 10);
+        $display("Wm8960_init: the four delays consume 4 + 2 + 5 + 3 millisecond ticks");
+        chk(WaitTicks, 14);
 
         // 关键寄存器单独再点一遍，失败时好定位
         $display("Wm8960_init: PLL is fractional mode with K = 1/3");
@@ -254,7 +256,7 @@ module Wm8960_init_tb;
         chk(O_Done, 1);
         chk(Cnt, 28);             // 第一次 0..9 十次 + 重来 18 次
         cmp_table(10);            // 重来那一遍必须还是同一张表
-        chk(WaitTicks, 17);       // 第一次 2+5，重来那一遍 2+5+3
+        chk(WaitTicks, 25);       // 第一次 4+2+5，重来那一遍 4+2+5+3
 
         // ---------------- 3. 一直 NACK：三次之后才报错 ----------------
         $display("Wm8960_init: three failed attempts raise O_Err and stop");

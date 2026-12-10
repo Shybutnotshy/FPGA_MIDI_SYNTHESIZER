@@ -9,6 +9,8 @@
 //
 // Re: 26.12.09  WORKREPORT005：加总线恢复用例——从机把 SDA 按死时，主机先打 9 个 SCL 再发 STOP，
 //             然后才发 START，整次传输的 SCL 上升沿数 = 9（恢复）+ 27（三位）= 36
+// Re: 26.12.10  WORKREPORT005_Q2：加三条时序不变量——SCL 高时 SDA 只在 START/STOP 变、
+//             SCL 拉低后至少 1 us 才碰 SDA、STOP 到下一次 START 至少 4.7 us（tBUF）
 //
 
 module I2c_master_tb;
@@ -50,6 +52,16 @@ module I2c_master_tb;
     // 总线恢复用例用：从机把 SDA 按在低电平（模拟上一次传输被复位打断）
     reg       JamSda;
 
+    // WORKREPORT005_Q2 的时序不变量：直接看 DUT 的两个开漏寄存器
+    time      T_FallM;      // 主机把 SCL 拉低的时刻
+    time      T_Stop;       // 最近一次 STOP 的时刻
+    time      GapBuf;
+    time      MinGap;       // STOP -> 下一次 START 的最小间隔
+    reg       SclOD;
+    reg       SdaOD;
+    integer   BadSdaHigh;   // SCL 高时 SDA 自己变（START/STOP 之外）
+    integer   BadHd;        // SCL 拉低后不到 1 us 就换 SDA
+
     // 开漏总线：模块侧 10 k 上拉（这里用 pull1 模拟），从机只会拉低
     assign (pull1, pull0) IO_Scl = 1'b1;
     assign (pull1, pull0) IO_Sda = 1'b1;
@@ -57,6 +69,8 @@ module I2c_master_tb;
 
     initial I_Clk = 1'b0;
     always #5 I_Clk = ~I_Clk;
+
+
 
     I2c_master u_dut (
         .I_Clk  (I_Clk),
@@ -100,6 +114,33 @@ module I2c_master_tb;
                 wait ((IO_Sda === 1'b1) && (IO_Scl === 1'b1));
             end
         end
+    end
+
+    // 1) SCL 高时 SDA 只允许两种情况：START（1->0）和 STOP（0->1）
+    // 2) SCL 拉低后至少 1000 ns 不碰 SDA（C_HOLD = 125 拍 = 1250 ns）
+    // 3) STOP 到下一次 START 的间隔不小于 4700 ns（tBUF）
+    always @(posedge I_Clk) begin
+        if (!I_Rst) begin
+            if (SclOD && !u_dut.SclO) T_FallM = $time;
+            if (u_dut.SdaO !== SdaOD) begin
+                if (u_dut.SclO === 1'b1) begin
+                    if (SdaOD && !u_dut.SdaO) begin
+                        if (T_Stop != 0) begin
+                            GapBuf = $time - T_Stop;
+                            if (GapBuf < MinGap) MinGap = GapBuf;
+                        end
+                    end else if (!SdaOD && u_dut.SdaO) begin
+                        T_Stop = $time;
+                    end else begin
+                        BadSdaHigh = BadSdaHigh + 1;
+                    end
+                end else if (($time - T_FallM) < 1000) begin
+                    BadHd = BadHd + 1;
+                end
+            end
+        end
+        SclOD <= u_dut.SclO;
+        SdaOD <= u_dut.SdaO;
     end
 
     // 传输期间逐拍检查：开漏总线上不能出现 X（X = 主机与从机同时强驱动）
@@ -177,6 +218,13 @@ module I2c_master_tb;
         SlaveAck = 1'b1;
         JamSda   = 1'b0;
         RecPulse = 0;
+        T_FallM  = 0;
+        T_Stop   = 0;
+        MinGap   = 1000000;
+        SclOD    = 1'b1;
+        SdaOD    = 1'b1;
+        BadSdaHigh = 0;
+        BadHd    = 0;
 
         do_reset;
         #1000;
@@ -270,6 +318,7 @@ module I2c_master_tb;
             end
         join
 
+
         chk(RecPulse, 9);                     // 恢复正好 9 个脉冲
         chk(RxByte[0], 8'h34);
         chk(RxByte[1], 8'h45);                // {0x22, 1}
@@ -280,6 +329,17 @@ module I2c_master_tb;
 
         $display("I2c_master: SCL/SDA never show a strong 1 while driving");
         chk(BadLevel, 0);
+
+        $display("I2c_master: SDA only moves while SCL is low, or as START/STOP");
+        chk(BadSdaHigh, 0);
+        $display("I2c_master: SDA keeps at least 1 us after SCL falls");
+        chk(BadHd, 0);
+        $display("I2c_master: STOP to next START gap = %0d ns (>= 4700)", MinGap);
+        CheckCnt = CheckCnt + 1;
+        if (MinGap < 4700) begin
+            FailCnt = FailCnt + 1;
+            $display("   FAIL: min STOP-START gap %0d ns", MinGap);
+        end
 
         if (FailCnt == 0) $display("TEST PASSED (%0d checks)", CheckCnt);
         else              $display("TEST FAILED (%0d of %0d checks)", FailCnt, CheckCnt);

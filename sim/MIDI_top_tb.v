@@ -59,7 +59,8 @@ module MIDI_top_tb;
         .C_ATK_STEP    (16'd60000),   // 起音 2 个样本到满幅，免得仿真跑 5 ms
         .C_REL_STEP    (16'd60000),   // 释音 2 个样本到零
         .C_I2C_HALF    (16'd16),      // 仿真里 I2C 快一点，160 ns 一个半周期
-        .C_INIT_RST_MS (8'd0),        // 三处等待都置 0，初始化几十微秒就结束
+        .C_INIT_PWR_MS (8'd0),        // 四处等待都置 0，初始化几十微秒就结束
+        .C_INIT_RST_MS (8'd0),
         .C_INIT_PLL_MS (8'd0),
         .C_INIT_UNM_MS (8'd0)
     ) u_dut (
