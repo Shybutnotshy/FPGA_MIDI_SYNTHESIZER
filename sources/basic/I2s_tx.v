@@ -6,9 +6,10 @@
 // 帧对齐：LRCK 变沿只置 LoadPending，等下一个 BCLK 下降沿再装帧并输出 MSB
 //   —— I2S 规定 WS 变沿比 MSB 早一个 BCLK，这样 MSB 正好落在 LRCK 后第 2 个上升沿
 // 数据：16 bit 左对齐，之后 16 个 BCLK 补 0；左/右声道写同一样本（合成器是单声道）
-// 乒乓缓存：帧 N 正在移出时，合成引擎把帧 N+1 写进另一块，LRCK 变沿交换
-// 采样请求：LRCK 每个变沿给 O_SampleReq 一个单拍脉冲，合成引擎 64 拍后回 I_SampleValid
+// 乒乓缓存：帧 N 正在移出时，合成引擎把帧 N+1 写进另一块，帧首（WS 下降沿）交换
+// 采样请求：每个帧首（WS 下降沿）给 O_SampleReq 一个单拍脉冲，合成引擎约 660 ns 后回 I_SampleValid
 // 无时钟静音：连续 C_NO_BCLK_MS 个 1 ms 节拍没有 BCLK 边沿就清 Ready，SDATA 输出 0
+// Re: 26.12.10 帧首一次取样：原实现 LRCK 每个变沿都换帧并要样本，等于 2 倍采样率（音高翻倍、左右声道差一个样本）
 //
 
 module I2s_tx #(
@@ -48,7 +49,7 @@ module I2s_tx #(
 
     wire W_BclkFall = R_BclkD & ~W_Bclk;      // BCLK 下降沿：数据更新
     wire W_BclkEdge = R_BclkD ^ W_Bclk;       // 任一沿，用于失锁检测
-    wire W_LrckChg  = W_Lrck  ^ R_LrckD;      // LRCK 变沿：帧边界
+    wire W_LrckChg  = W_Lrck  ^ R_LrckD;      // LRCK 变沿（帧首由 ~W_Lrck 判定）
 
     // ---------------- 乒乓帧缓存 ----------------
     reg        R_Bank;       // 1 = A 帧正在移出
@@ -81,10 +82,14 @@ module I2s_tx #(
             end
 
             // 帧边界：换帧 + 记下"等下一个 BCLK 下降沿装帧" + 请求下一个样本
+            // 帧首（WS 下降沿 = 左声道起点）才换帧并要一个新样本；
+            // WS 上升沿（右声道起点）只重新装同一块缓存 —— 一帧一个样本、左右声道同数据
             if (W_LrckChg) begin
-                R_Bank      <= ~R_Bank;
                 R_LoadPend  <= 1'b1;
-                O_SampleReq <= 1'b1;
+                if (~W_Lrck) begin
+                    R_Bank      <= ~R_Bank;
+                    O_SampleReq <= 1'b1;
+                end
             end
 
             // BCLK 下降沿：装帧或移位。装帧优先，LRCK 与 BCLK 同拍检测到时也不会装早一拍
