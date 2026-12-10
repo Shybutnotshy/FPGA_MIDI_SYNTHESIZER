@@ -13,7 +13,7 @@
 //             松开后回到 50%；包络步长参数化成 60000，起落各两个样本就到端点。
 // Re: 26.12.08 合成引擎加输出增益 x3，按住 BTNC 的占空比从 487/586 变成 437/736。
 // Re: 26.12.09 加 WM8960 用例：I2C 从机 BFM 应答初始化表、LED13 完成、LED12 无错；
-//             I2S BFM 产生 3.125 MHz/48.828 kHz，模式 2 下检查帧数据与 O_SampleReq。
+//             I2S BFM 产生 3.125 MHz/48.828 kHz，模式 2 下检查帧数据与 O_SampleReq（每个整帧一次）。
 
 module MIDI_top_tb;
 
@@ -587,15 +587,15 @@ module MIDI_top_tb;
         check_led((O_Led >> 13) & 1'h1, 1);
         check_led((O_Led >> 12) & 1'h1, 0);
 
-        $display("MIDI_top: mode 2 asks for one I2S sample per half frame (20480 cycles = 20)");
+        $display("MIDI_top: mode 2 asks for one I2S sample per frame (20480 cycles = 10)");
         I_SwMode = 3'b010;
         settle;
         I2sReqCnt = 0;
         repeat (20480) @(posedge I_Clk);
         CheckCnt = CheckCnt + 1;
-        if ((I2sReqCnt < 19) || (I2sReqCnt > 21)) begin
+        if ((I2sReqCnt < 9) || (I2sReqCnt > 11)) begin
             FailCnt = FailCnt + 1;
-            $display("   FAIL: %0d sample requests in 20480 cycles, expect 20", I2sReqCnt);
+            $display("   FAIL: %0d sample requests in 20480 cycles, expect 10", I2sReqCnt);
         end
 
         $display("MIDI_top: the I2S frame carries the synth sample while BTNC is held");

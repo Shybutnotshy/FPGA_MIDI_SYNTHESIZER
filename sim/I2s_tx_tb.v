@@ -5,12 +5,12 @@
 //
 // I2S 从机发送：BCLK 3.125 MHz / LRCK 48.828 kHz（64 BCLK 一帧）的 BFM，
 // 逐位比对 SDATA（MSB 在 LRCK 后第 2 个 BCLK 上升沿、16 bit 后补 0、左右声道同数据）、
-// 每帧一次 O_SampleReq、乒乓交换（样本逐帧变化也不串帧）、无时钟静音与失锁清 Ready。
+// 每个整帧一次 O_SampleReq、乒乓交换、左右声道同一样本、无时钟静音与失锁清 Ready。
 // 合成引擎用"66 拍后回一个样本"的模型顶替：样本值 = 0x1000 + 请求序号，逐帧可查。
 //
-// 帧序号与数据的关系（一帧 = 一个 LRCK 半周期）：
-//   第 0 帧：缓冲初值 0；第 1 帧开始时请求第 0 个样本，但装帧早于样本回来，所以还是 0；
-//   第 n 帧（n >= 2）装的是第 n-2 次请求的样本 = 0x1000 + (n-2)
+// 帧序号与数据的关系（真帧 = 两个 LRCK 半周期；下面是半帧序号）：
+//   半帧 0/1（第一个整帧）：缓冲初值 0；帧首请求第 0 个样本，装帧早于样本回来，所以还是 0；
+//   半帧 h（h >= 4）装的是第 (h/2 - 2) 次请求的样本 = 0x1000 + (h/2 - 2)，左右声道相同（帧首要样本、两帧后出声）
 //
 
 module I2s_tx_tb;
@@ -94,7 +94,7 @@ module I2s_tx_tb;
                         // 半帧收完：{1'b0, 样本, 15 个 0}
                         CheckCnt = CheckCnt + 1;
                         if (FrameIdx >= 1) begin
-                            Expected = (FrameIdx == 1) ? 0 : (16'h1000 + (FrameIdx - 2));
+                            Expected = (FrameIdx < 4) ? 0 : (16'h1000 + ((FrameIdx >> 1) - 2));
                             if (CapWord[31] !== 1'b0) begin
                                 FailCnt = FailCnt + 1;
                                 $display("   FAIL: frame %0d bit31 = %b, expect 0", FrameIdx, CapWord[31]);
@@ -192,12 +192,12 @@ module I2s_tx_tb;
             FailCnt = FailCnt + 1;
             $display("   FAIL: only %0d frames captured", FrameCnt);
         end
-        $display("I2s_tx: one O_SampleReq per frame (%0d frames, %0d requests)",
+        $display("I2s_tx: one O_SampleReq per full frame (%0d half frames, %0d requests)",
                  FrameCnt, ReqCnt);
         CheckCnt = CheckCnt + 1;
-        if ((ReqCnt < FrameCnt) || (ReqCnt > FrameCnt + 1)) begin
+        if ((ReqCnt < (FrameCnt / 2)) || (ReqCnt > ((FrameCnt / 2) + 1))) begin
             FailCnt = FailCnt + 1;
-            $display("   FAIL: %0d requests for %0d frames", ReqCnt, FrameCnt);
+            $display("   FAIL: %0d requests for %0d half frames", ReqCnt, FrameCnt);
         end
 
         // ---------------- 3. 停时钟：失锁静音 ----------------
